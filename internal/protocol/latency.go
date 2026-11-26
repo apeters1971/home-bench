@@ -9,8 +9,7 @@ var LatencyBucketEdgesUs = []float64{
 	1_000_000, 2_000_000, 5_000_000, 10_000_000,
 }
 
-// LatencyLongBucketEdgesUs covers multi-second software phases (cold/warm/git/untar),
-// roughly 0.5s–60s so p95/p99 land in real buckets instead of "> 10s" overflow.
+// LatencyLongBucketEdgesUs covers multi-second IO (64 MiB write/read), roughly 0.5s–60s.
 var LatencyLongBucketEdgesUs = []float64{
 	500_000,       // 0.5s
 	1_000_000,     // 1s
@@ -31,20 +30,54 @@ var LatencyLongBucketEdgesUs = []float64{
 	60_000_000,    // 60s
 }
 
+// LatencySoftwareBucketEdgesUs covers software phases (cold/warm/git/untar)
+// from 0.5s up to 30 minutes so p95/p99 are real edges, not "> 60s" overflow.
+var LatencySoftwareBucketEdgesUs = []float64{
+	500_000,        // 0.5s
+	1_000_000,      // 1s
+	1_500_000,      // 1.5s
+	2_000_000,      // 2s
+	3_000_000,      // 3s
+	4_000_000,      // 4s
+	5_000_000,      // 5s
+	7_500_000,      // 7.5s
+	10_000_000,     // 10s
+	15_000_000,     // 15s
+	20_000_000,     // 20s
+	30_000_000,     // 30s
+	45_000_000,     // 45s
+	60_000_000,     // 60s
+	90_000_000,     // 1.5m
+	120_000_000,    // 2m
+	180_000_000,    // 3m
+	240_000_000,    // 4m
+	300_000_000,    // 5m
+	420_000_000,    // 7m
+	600_000_000,    // 10m
+	900_000_000,    // 15m
+	1_200_000_000,  // 20m
+	1_800_000_000,  // 30m
+}
+
 // LatencyScale selects which fixed edge table a histogram uses.
 type LatencyScale int
 
 const (
 	LatencyScaleIO LatencyScale = iota
 	LatencyScaleLong
+	LatencyScaleSoftware
 )
 
 // LatencyEdgesFor returns the upper-bound edges for a scale.
 func LatencyEdgesFor(scale LatencyScale) []float64 {
-	if scale == LatencyScaleLong {
+	switch scale {
+	case LatencyScaleSoftware:
+		return LatencySoftwareBucketEdgesUs
+	case LatencyScaleLong:
 		return LatencyLongBucketEdgesUs
+	default:
+		return LatencyBucketEdgesUs
 	}
-	return LatencyBucketEdgesUs
 }
 
 // LatencyBucketCount is len(edges)+1 for the IO scale (includes overflow).
@@ -167,10 +200,11 @@ func NewLatencySet() LatencySet {
 		// Bandwidth read/write time whole 64 MiB files — use the long scale (to 60s).
 		Write:       NewLatencyHistogramScale(LatencyScaleLong),
 		Read:        NewLatencyHistogramScale(LatencyScaleLong),
-		StartupCold: NewLatencyHistogramScale(LatencyScaleLong),
-		StartupWarm: NewLatencyHistogramScale(LatencyScaleLong),
-		GitClone:    NewLatencyHistogramScale(LatencyScaleLong),
-		Untar:       NewLatencyHistogramScale(LatencyScaleLong),
+		// Software phases often run for minutes — use the software scale (to 30m).
+		StartupCold: NewLatencyHistogramScale(LatencyScaleSoftware),
+		StartupWarm: NewLatencyHistogramScale(LatencyScaleSoftware),
+		GitClone:    NewLatencyHistogramScale(LatencyScaleSoftware),
+		Untar:       NewLatencyHistogramScale(LatencyScaleSoftware),
 	}
 }
 

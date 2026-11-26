@@ -369,6 +369,7 @@ type UIState struct {
 	Latencies           LatencySet         `json:"latencies"`
 	LatencyEdgesUs      []float64          `json:"latency_edges_us"`
 	LatencyLongEdgesUs  []float64          `json:"latency_long_edges_us"`
+	LatencySoftwareEdgesUs []float64       `json:"latency_software_edges_us"`
 	PhaseSpans          []PhaseSpan        `json:"phase_spans"`
 	PhaseOrder          []Phase            `json:"phase_order"`
 	StatusText         string             `json:"status_text"`

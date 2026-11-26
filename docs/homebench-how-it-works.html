@@ -258,19 +258,20 @@
         <li><span class="name">Delete</span><span>Delete IOPS (paths kept for BW)</span></li>
         <li><span class="name">Write / Read</span><span>Bandwidth — 64&nbsp;MiB files</span></li>
         <li><span class="name">Read+Write</span><span>Overlapped R+W at target rates</span></li>
-        <li><span class="name">RIOPS</span><span>1&nbsp;GiB sparse · sequential random 4&nbsp;KiB direct W then R (5× step)</span></li>
+        <li><span class="name">RIOPS</span><span>1&nbsp;GiB sparse · sequential random 4&nbsp;KiB direct W then R (5× step) · optional IOPS ceilings</span></li>
         <li><span class="name">Final delete</span><span>Paced delete, then force wipe</span></li>
       </ul>
-      <p class="lede" style="font-size:1rem;margin-top:0.5rem">Orange labels are optional; IO phases always run.</p>
+      <p class="lede" style="font-size:1rem;margin-top:0.5rem">Orange labels are optional; IO phases always run. RIOPS ceilings: empty/0 = unlimited.</p>
     </section>
 
     <section class="slide" data-i="4">
       <p class="eyebrow">Load model</p>
       <h2>Ramps and rates</h2>
       <ul>
-        <li>You set <strong>global</strong> create/delete rates and write/read bandwidth.</li>
-        <li>Each selected client gets <span class="mono">global ÷ N participants</span>.</li>
-        <li>Every IO phase ramps <strong>10% → 100%</strong> in 10% steps (default 30&nbsp;s/step), except <strong>RIOPS</strong> (5× step: writes then reads).</li>
+        <li>You set <strong>global</strong> create/delete rates, write/read bandwidth, and optionally <strong>Random write/read IOPS</strong> ceilings.</li>
+        <li>Each selected client gets <span class="mono">global ÷ N participants</span> (including RIOPS ceilings).</li>
+        <li>Every IO phase ramps <strong>10% → 100%</strong> in 10% steps (default 30&nbsp;s/step), except <strong>RIOPS</strong> (5× step: writes then reads; paced only if a ceiling is set).</li>
+        <li>Empty / 0 RIOPS ceiling = <strong>unlimited</strong> (run as fast as possible).</li>
         <li>Delete adds an extra 100% sweep; final delete ends with a forced host-tree wipe.</li>
         <li>Losing a run participant fails the run. Selection is locked while running.</li>
       </ul>
@@ -282,7 +283,7 @@
       <div class="grid-2">
         <div class="card">
           <h3>Charts</h3>
-          <p>IOPS and bandwidth vs expected grey lines; phase overlays; 60‑minute history.</p>
+          <p>IOPS and bandwidth vs expected grey lines; RIOPS write then read; ceilings become expected when set; 60‑minute history.</p>
         </div>
         <div class="card">
           <h3>Latency</h3>
@@ -290,11 +291,11 @@
         </div>
         <div class="card">
           <h3>Results</h3>
-          <p>Phase efficiency vs target, peaks, p95/p99; JSON and printable report export.</p>
+          <p>Phase efficiency vs target, peaks, <strong>RIOPS write/read averages</strong>, p95/p99; JSON and printable report export.</p>
         </div>
         <div class="card">
           <h3>Header</h3>
-          <p><strong>Startup</strong> = first→last client connect span; <strong>Elapsed</strong> = run wall time.</p>
+          <p><strong>Startup</strong> = first→last client connect span; <strong>Elapsed</strong> = run wall time; run totals for files and bytes.</p>
         </div>
       </div>
     </section>

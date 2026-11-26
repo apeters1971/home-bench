@@ -142,8 +142,15 @@ Phases appear as buttons above **Start** / **Stop**. Click to enable/disable for
 | Delete | Delete IOPS (paths kept for bandwidth phases) |
 | Write / Read BW | Bandwidth — 64 MiB files |
 | Read+Write | Overlapped R+W at configured rates |
-| RIOPS | 5× phase step: 1 GiB sparse file, then sequential random 4 KiB direct writes, then reads (IOPS on the timeline). Optional global write/read IOPS ceilings are split per client; empty/0 = unlimited. |
+| RIOPS | 5× step · private 1 GiB sparse file · sequential random 4 KiB direct **writes then reads** · IOPS on the timeline |
 | Final delete | Paced delete, then force wipe of host trees |
+
+Optional UI ceilings for RIOPS:
+
+| Parameter | Meaning |
+|-----------|---------|
+| **Random write IOPS** | Global write ceiling (ops/s). Split as `ceiling ÷ N` per client. Empty / 0 = **unlimited**. |
+| **Random read IOPS** | Global read ceiling (ops/s). Same split. Empty / 0 = **unlimited**. |
 
 Orange/optional software phases only appear when the corresponding URLs/commands are configured in the UI.
 
@@ -151,9 +158,9 @@ Orange/optional software phases only appear when the corresponding URLs/commands
 
 ## Load model (ramps and rates)
 
-- You set **global** create/delete rates and write/read bandwidth in the UI.
-- Each **selected** participant gets `global ÷ N`.
-- Every IO phase ramps **10% → 100%** in 10% steps (default **30 s**/step), except **RIOPS** (5× step duration: writes then reads).
+- You set **global** create/delete rates, write/read bandwidth, and optionally RIOPS write/read IOPS ceilings in the UI.
+- Each **selected** participant gets `global ÷ N` (create, delete, BW, and RIOPS ceilings alike).
+- Every IO phase ramps **10% → 100%** in 10% steps (default **30 s**/step), except **RIOPS** (5× step duration: writes then reads; paced only if a ceiling is set).
 - Delete adds an extra 100% sweep; final delete ends with a forced host-tree wipe.
 - Losing a run participant fails the run. Selection is locked while running.
 - Header **Startup** = time from first client connect to last client connect; **Elapsed** = run wall time.
@@ -164,9 +171,9 @@ Orange/optional software phases only appear when the corresponding URLs/commands
 
 | View | Content |
 |------|---------|
-| IOPS / bandwidth charts | Observed vs grey expected lines; phase overlays; ~60 min history · RIOPS shows write then read IOPS |
+| IOPS / bandwidth charts | Observed vs grey expected lines; phase overlays; ~60 min history · RIOPS shows write then read IOPS (expected follows ceilings when set) |
 | Latency histograms | Create, delete, 64 MiB R/W, software, git, untar (+ failures) |
-| Results | Phase efficiency vs target, peaks, RIOPS write/read averages, p95/p99; JSON / printable report |
+| Results | Phase efficiency vs target, peaks, **RIOPS write/read averages**, p95/p99; JSON / printable report |
 
 With large fleets, clients report less often (scaled metrics interval); the controller spreads each multi-second sample across the report window so charts stay near the true aggregate rate.
 

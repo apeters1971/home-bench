@@ -536,6 +536,7 @@ function smoothHistory(history, windowSize = CHART_SMOOTH_WINDOW) {
 }
 
 function formatLatencyUs(us) {
+  if (us >= 60e6) return (us / 60e6).toFixed(us >= 600e6 ? 0 : 1) + "m";
   if (us >= 1e6) return (us / 1e6).toFixed(us >= 1e7 ? 0 : 1) + "s";
   if (us >= 1e3) return (us / 1e3).toFixed(us >= 1e4 ? 0 : 1) + "ms";
   return Math.round(us) + "µs";
@@ -611,6 +612,9 @@ const LATENCY_RESULT_SPECS = [
 const LONG_LATENCY_KEYS = new Set([
   "write",
   "read",
+]);
+
+const SOFTWARE_LATENCY_KEYS = new Set([
   "startup_cold",
   "startup_warm",
   "git_clone",
@@ -618,7 +622,19 @@ const LONG_LATENCY_KEYS = new Set([
 ]);
 
 function latencyEdgesForKey(snap, key) {
+  if (SOFTWARE_LATENCY_KEYS.has(key) && snap.latency_software_edges_us?.length) {
+    return snap.latency_software_edges_us;
+  }
   if (LONG_LATENCY_KEYS.has(key) && snap.latency_long_edges_us?.length) {
+    return snap.latency_long_edges_us;
+  }
+  // Fall back by histogram scale when present (0=IO, 1=long, 2=software).
+  const hist = snap.latencies?.[key];
+  const scale = Number(hist?.scale) || 0;
+  if (scale === 2 && snap.latency_software_edges_us?.length) {
+    return snap.latency_software_edges_us;
+  }
+  if (scale === 1 && snap.latency_long_edges_us?.length) {
     return snap.latency_long_edges_us;
   }
   return snap.latency_edges_us || [];
@@ -863,6 +879,8 @@ function resultsSummaryHTML(snap) {
 }
 
 // Approximate percentile from fixed upper-bound buckets (returns bucket upper edge).
+// When the percentile lands in the overflow bucket, estimate from SumUs so we can
+// still show a real number instead of only "> last edge".
 function histogramPercentile(hist, edges, pct) {
   const total = hist?.total || 0;
   if (!total || !edges?.length) return null;
@@ -873,16 +891,55 @@ function histogramPercentile(hist, edges, pct) {
     cum += Number(counts[i]) || 0;
     if (cum >= target) {
       if (i < edges.length) return { index: i, us: edges[i], overflow: false };
-      return { index: i, us: edges[edges.length - 1], overflow: true };
+      const est = overflowMeanUs(hist, edges);
+      return {
+        index: i,
+        us: est != null ? est : edges[edges.length - 1],
+        overflow: est == null,
+        estimated: est != null,
+      };
     }
   }
-  return { index: edges.length, us: edges[edges.length - 1], overflow: true };
+  const est = overflowMeanUs(hist, edges);
+  return {
+    index: edges.length,
+    us: est != null ? est : edges[edges.length - 1],
+    overflow: est == null,
+    estimated: est != null,
+  };
+}
+
+/** Estimate mean µs of samples past the last edge using SumUs − accounted bucket mass. */
+function overflowMeanUs(hist, edges) {
+  const total = Number(hist?.total) || 0;
+  const sumUs = Number(hist?.sum_us) || 0;
+  if (!total || !edges?.length || !(sumUs > 0)) return null;
+  const counts = hist.counts || [];
+  let accounted = 0;
+  let accountedSum = 0;
+  for (let i = 0; i < edges.length; i++) {
+    const c = Number(counts[i]) || 0;
+    if (!c) continue;
+    accounted += c;
+    const lo = i === 0 ? 0 : edges[i - 1];
+    accountedSum += c * ((lo + edges[i]) / 2);
+  }
+  const overN = Math.max(
+    0,
+    Number(counts[edges.length]) || total - accounted
+  );
+  if (overN <= 0) return null;
+  const overSum = sumUs - accountedSum;
+  if (!(overSum > 0)) return null;
+  return overSum / overN;
 }
 
 function formatLatencyPercentile(hist, edges, pct) {
   const p = histogramPercentile(hist, edges, pct);
   if (!p) return "—";
-  return p.overflow ? `> ${formatLatencyUs(p.us)}` : formatLatencyUs(p.us);
+  if (p.overflow) return `> ${formatLatencyUs(p.us)}`;
+  const label = formatLatencyUs(p.us);
+  return p.estimated ? `~${label}` : label;
 }
 
 function formatLatencyMeta(hist, edges) {
@@ -906,19 +963,22 @@ function drawLatencyHistograms(snap) {
   const edgesLong = snap.latency_long_edges_us?.length
     ? snap.latency_long_edges_us
     : edgesIO;
+  const edgesSoft = snap.latency_software_edges_us?.length
+    ? snap.latency_software_edges_us
+    : edgesLong;
   const lat = snap.latencies || {};
   const specs = [
-    { id: "hist-create", meta: "hist-create-meta", hist: lat.create, color: "#0f7a5f", title: "Create", long: false },
-    { id: "hist-delete", meta: "hist-delete-meta", hist: lat.delete, color: "#b45309", title: "Delete", long: false },
-    { id: "hist-write", meta: "hist-write-meta", hist: lat.write, color: "#0f7a5f", title: "Write (64MB)", long: true },
-    { id: "hist-read", meta: "hist-read-meta", hist: lat.read, color: "#1f5fbf", title: "Read (64MB)", long: true },
-    { id: "hist-startup-cold", meta: "hist-startup-cold-meta", hist: lat.startup_cold, color: "#0e7490", title: "Startup Cold", long: true },
-    { id: "hist-startup-warm", meta: "hist-startup-warm-meta", hist: lat.startup_warm, color: "#be185d", title: "Startup Warm", long: true },
-    { id: "hist-git-clone", meta: "hist-git-clone-meta", hist: lat.git_clone, color: "#166534", title: "Git Clone", long: true },
-    { id: "hist-untar", meta: "hist-untar-meta", hist: lat.untar, color: "#9a3412", title: "Untar", long: true },
+    { id: "hist-create", meta: "hist-create-meta", hist: lat.create, color: "#0f7a5f", title: "Create", key: "create" },
+    { id: "hist-delete", meta: "hist-delete-meta", hist: lat.delete, color: "#b45309", title: "Delete", key: "delete" },
+    { id: "hist-write", meta: "hist-write-meta", hist: lat.write, color: "#0f7a5f", title: "Write (64MB)", key: "write" },
+    { id: "hist-read", meta: "hist-read-meta", hist: lat.read, color: "#1f5fbf", title: "Read (64MB)", key: "read" },
+    { id: "hist-startup-cold", meta: "hist-startup-cold-meta", hist: lat.startup_cold, color: "#0e7490", title: "Startup Cold", key: "startup_cold" },
+    { id: "hist-startup-warm", meta: "hist-startup-warm-meta", hist: lat.startup_warm, color: "#be185d", title: "Startup Warm", key: "startup_warm" },
+    { id: "hist-git-clone", meta: "hist-git-clone-meta", hist: lat.git_clone, color: "#166534", title: "Git Clone", key: "git_clone" },
+    { id: "hist-untar", meta: "hist-untar-meta", hist: lat.untar, color: "#9a3412", title: "Untar", key: "untar" },
   ];
   for (const s of specs) {
-    const edges = s.long ? edgesLong : edgesIO;
+    const edges = latencyEdgesForKey(snap, s.key) || (SOFTWARE_LATENCY_KEYS.has(s.key) ? edgesSoft : LONG_LATENCY_KEYS.has(s.key) ? edgesLong : edgesIO);
     drawHistogram($(s.id), edges, s.hist, s.color, s.title);
     $(s.meta).textContent = formatLatencyMeta(s.hist, edges);
   }
