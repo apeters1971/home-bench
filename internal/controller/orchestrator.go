@@ -35,9 +35,14 @@ type Orchestrator struct {
 	selectedIDs map[string]struct{}
 	// autoSelectNew adds registrants to selectedIDs while idle (off after Start or a partial selection).
 	autoSelectNew bool
-	// runClientIDs is frozen at Start; commands/stop go only to these clients.
+	// runClientIDs / runClientSet are the active participants (commands/stop).
+	// When AllowParticipantLoss is on they shrink on disconnect and may grow
+	// again if an original participant reconnects.
 	runClientIDs []string
 	runClientSet map[string]struct{}
+	// runClientOrig is the Start-time participant set (never shrunk); used to
+	// rejoin reconnecting clients when AllowParticipantLoss is enabled.
+	runClientOrig map[string]struct{}
 	// metricsInterval is the scaled client report period for the current run.
 	metricsInterval time.Duration
 
@@ -246,11 +251,51 @@ func (o *Orchestrator) Snapshot() protocol.UIState {
 }
 
 // OnClientRegistered may select a newly connected client for the next run.
-// Never while a run is active, and not after Start / a partial lock has disabled auto-select.
+// When AllowParticipantLoss is on, an original run participant that reconnects
+// is added back to the active set.
 func (o *Orchestrator) OnClientRegistered(id string) {
 	o.mu.Lock()
+	rejoin := false
+	var interval time.Duration
+	var activeN int
+	if o.running {
+		if o.cfg.AllowParticipantLoss && o.runClientOrig != nil {
+			if _, orig := o.runClientOrig[id]; orig {
+				if o.runClientSet == nil {
+					o.runClientSet = make(map[string]struct{})
+				}
+				if _, active := o.runClientSet[id]; !active {
+					o.runClientSet[id] = struct{}{}
+					o.runClientIDs = append(o.runClientIDs, id)
+					rejoin = true
+					interval = o.metricsInterval
+					activeN = len(o.runClientSet)
+					if o.selectedIDs == nil {
+						o.selectedIDs = make(map[string]struct{})
+					}
+					o.selectedIDs[id] = struct{}{}
+					o.statusText = fmt.Sprintf(
+						"Participant rejoined (%s); %d active",
+						shortClientLabel(id, ""),
+						activeN,
+					)
+				}
+			}
+		}
+		o.mu.Unlock()
+		if rejoin {
+			log.Printf("orchestrator: participant rejoined %s (%d active)", id, activeN)
+			if interval > 0 {
+				o.broadcast.SendTo(id, protocol.Envelope{
+					Type:               "metrics_interval",
+					MetricsIntervalSec: interval.Seconds(),
+				})
+			}
+		}
+		return
+	}
 	defer o.mu.Unlock()
-	if o.running || !o.autoSelectNew {
+	if !o.autoSelectNew {
 		return
 	}
 	if o.selectedIDs == nil {
@@ -259,8 +304,20 @@ func (o *Orchestrator) OnClientRegistered(id string) {
 	o.selectedIDs[id] = struct{}{}
 }
 
+func shortClientLabel(id, hostname string) string {
+	label := strings.TrimSpace(hostname)
+	if label == "" {
+		label = id
+		if len(label) > 8 {
+			label = label[:8]
+		}
+	}
+	return label
+}
+
 // OnClientRemoved drops a client from the selection set.
-// If that client is a frozen run participant, the run is aborted as FAILED.
+// By default a lost run participant aborts as FAILED; with AllowParticipantLoss
+// the run continues with the remaining clients (fails only if none remain).
 func (o *Orchestrator) OnClientRemoved(id, hostname string) {
 	o.mu.Lock()
 	delete(o.selectedIDs, id)
@@ -283,13 +340,28 @@ func (o *Orchestrator) OnClientRemoved(id, hostname string) {
 		o.mu.Unlock()
 		return
 	}
-	label := strings.TrimSpace(hostname)
-	if label == "" {
-		label = id
-		if len(label) > 8 {
-			label = label[:8]
+	label := shortClientLabel(id, hostname)
+
+	if o.cfg.AllowParticipantLoss {
+		delete(o.runClientSet, id)
+		filtered := o.runClientIDs[:0]
+		for _, x := range o.runClientIDs {
+			if x != id {
+				filtered = append(filtered, x)
+			}
 		}
+		o.runClientIDs = filtered
+		remaining := len(o.runClientSet)
+		if remaining > 0 {
+			msg := fmt.Sprintf("Participant lost (%s); continuing with %d", label, remaining)
+			o.statusText = msg
+			o.mu.Unlock()
+			log.Printf("orchestrator: %s", msg)
+			return
+		}
+		// Fall through: last participant gone → fail the run.
 	}
+
 	msg := fmt.Sprintf("FAILED RUN — participant lost (%s)", label)
 	cancel := o.cancel
 	o.cancel = nil
@@ -408,8 +480,10 @@ func (o *Orchestrator) Start() error {
 	o.running = true
 	o.runClientIDs = participants
 	o.runClientSet = make(map[string]struct{}, n)
+	o.runClientOrig = make(map[string]struct{}, n)
 	for _, id := range participants {
 		o.runClientSet[id] = struct{}{}
+		o.runClientOrig[id] = struct{}{}
 	}
 	o.metricsInterval = protocol.MetricsIntervalForClients(n)
 	o.autoSelectNew = false // lock set: newcomers stay unselected until explicitly chosen
@@ -512,6 +586,7 @@ func (o *Orchestrator) finish(text string) {
 	o.running = false
 	o.runClientIDs = nil
 	o.runClientSet = nil
+	o.runClientOrig = nil
 	o.metricsInterval = 0
 	o.failMessage = ""
 	o.phase = protocol.PhaseIdle
@@ -799,14 +874,6 @@ func (o *Orchestrator) waitClientsIdle(ctx context.Context, timeout time.Duratio
 	sawRunning := false
 	grace := time.Now().Add(1500 * time.Millisecond)
 
-	o.mu.RLock()
-	want := make(map[string]struct{}, len(o.runClientSet))
-	ids := append([]string(nil), o.runClientIDs...)
-	for id := range o.runClientSet {
-		want[id] = struct{}{}
-	}
-	o.mu.RUnlock()
-
 	for {
 		select {
 		case <-ctx.Done():
@@ -814,6 +881,17 @@ func (o *Orchestrator) waitClientsIdle(ctx context.Context, timeout time.Duratio
 		case <-ticker.C:
 			if time.Now().After(deadline) {
 				log.Printf("orchestrator: software phase wait timed out after %s", timeout)
+				return nil
+			}
+			// Refresh each tick so AllowParticipantLoss drops (and rejoins) apply.
+			o.mu.RLock()
+			want := make(map[string]struct{}, len(o.runClientSet))
+			ids := append([]string(nil), o.runClientIDs...)
+			for id := range o.runClientSet {
+				want[id] = struct{}{}
+			}
+			o.mu.RUnlock()
+			if len(want) == 0 {
 				return nil
 			}
 			statuses := o.registry.Statuses(ids)
@@ -837,7 +915,7 @@ func (o *Orchestrator) waitClientsIdle(ctx context.Context, timeout time.Duratio
 					allIdle = false
 				}
 			}
-			// Missing participants are not "done" — OnClientRemoved aborts the run.
+			// Missing participants: OnClientRemoved either aborts or drops them from the set.
 			if seenWanted < len(want) {
 				continue
 			}

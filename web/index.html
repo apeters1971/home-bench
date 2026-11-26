@@ -114,6 +114,10 @@
               <input name="random_read_iops" type="number" min="0" step="any" placeholder="unlimited" />
             </label>
           </div>
+          <label class="config-check">
+            <input name="allow_participant_loss" type="checkbox" />
+            Allow participant loss <span class="hint">keep run going if a client disconnects · same ID can rejoin</span>
+          </label>
           <label>
             Package URL <span class="hint">optional · controller unpacks once into each &lt;prefix&gt;/&lt;test&gt;/software</span>
             <input name="package_url" type="url" placeholder="https://…" />

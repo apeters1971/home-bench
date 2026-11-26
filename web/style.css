@@ -441,6 +441,22 @@ input:focus, textarea:focus {
   color: var(--muted);
 }
 
+label.config-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-weight: 500;
+}
+
+label.config-check input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  margin: 0;
+}
+
 /* Override form label { display:grid } so toolbar items stay in a row. */
 label.clients-tool {
   display: inline-flex;

@@ -273,7 +273,7 @@
         <li>Every IO phase ramps <strong>10% → 100%</strong> in 10% steps (default 30&nbsp;s/step), except <strong>RIOPS</strong> (5× step: writes then reads; paced only if a ceiling is set).</li>
         <li>Empty / 0 RIOPS ceiling = <strong>unlimited</strong> (run as fast as possible).</li>
         <li>Delete adds an extra 100% sweep; final delete ends with a forced host-tree wipe.</li>
-        <li>Losing a run participant fails the run. Selection is locked while running.</li>
+        <li>Losing a run participant fails the run by default; enable <strong>Allow participant loss</strong> to continue (same ID can rejoin). Selection is locked while running.</li>
       </ul>
     </section>
 

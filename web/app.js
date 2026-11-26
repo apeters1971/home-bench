@@ -292,6 +292,7 @@ function applyConfigForm(cfg) {
   form.startup_command.value = cfg.startup_command || "";
   form.git_clone_url.value = cfg.git_clone_url || "";
   form.untar_url.value = cfg.untar_url || "";
+  form.allow_participant_loss.checked = !!cfg.allow_participant_loss;
   syncUntarPresetSelect();
 }
 
@@ -1800,6 +1801,7 @@ async function saveConfig(ev) {
     startup_command: form.startup_command.value.trim(),
     git_clone_url: form.git_clone_url.value.trim(),
     untar_url: form.untar_url.value.trim(),
+    allow_participant_loss: !!form.allow_participant_loss.checked,
     disabled_phases: state.snapshot?.config?.disabled_phases || [],
   };
   const res = await fetch("/api/config", {
@@ -2027,6 +2029,7 @@ function downloadReport() {
     <p class="kv"><span>Startup command</span><strong class="mono">${escapeHTML(cfg.startup_command || "—")}</strong></p>
     <p class="kv"><span>GIT Clone</span><strong class="mono">${escapeHTML(cfg.git_clone_url || "—")}</strong></p>
     <p class="kv"><span>UNTAR</span><strong class="mono">${escapeHTML(cfg.untar_url || "—")}</strong></p>
+    <p class="kv"><span>Allow participant loss</span><strong>${cfg.allow_participant_loss ? "yes" : "no"}</strong></p>
   </div>
   <p class="kv" style="margin-top:12px"><span>Prefixes</span></p>
   <ul>${prefixes}</ul>

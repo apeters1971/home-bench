@@ -162,7 +162,7 @@ Orange/optional software phases only appear when the corresponding URLs/commands
 - Each **selected** participant gets `global ÷ N` (create, delete, BW, and RIOPS ceilings alike).
 - Every IO phase ramps **10% → 100%** in 10% steps (default **30 s**/step), except **RIOPS** (5× step duration: writes then reads; paced only if a ceiling is set).
 - Delete adds an extra 100% sweep; final delete ends with a forced host-tree wipe.
-- Losing a run participant fails the run. Selection is locked while running.
+- Losing a run participant fails the run by default. Enable **Allow participant loss** to continue with the remaining clients (same client ID can rejoin). Selection is locked while running.
 - Header **Startup** = time from first client connect to last client connect; **Elapsed** = run wall time.
 
 ---

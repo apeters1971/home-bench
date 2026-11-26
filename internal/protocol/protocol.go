@@ -98,6 +98,10 @@ type Config struct {
 	// DisabledPhases lists phases skipped for the next run (UI phase-button toggles).
 	// Software unpack/cold/warm and create/delete are always stored as groups.
 	DisabledPhases []Phase `json:"disabled_phases,omitempty"`
+	// AllowParticipantLoss keeps the run going when a selected client disconnects
+	// (default false: any lost participant fails the run). Reconnects with the
+	// same client ID may rejoin the active set.
+	AllowParticipantLoss bool `json:"allow_participant_loss,omitempty"`
 }
 
 // DefaultConfig returns sensible starting values.
