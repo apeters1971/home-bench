@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -164,23 +165,91 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 	return nil
 }
 
+// copyFile installs src at dest so remote readers never see a partial file:
+// write to a temp name in the same directory, fsync (flushes sshfs/NFS/AFS
+// write-back caches), verify the size, then rename into place.
 func copyFile(src, dest string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
-	}
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	st, err := in.Stat()
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(out, in)
-	closeErr := out.Close()
+	want := st.Size()
+
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp := dest + ".partial"
+	_ = os.Remove(tmp)
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	cleanup := func() { _ = os.Remove(tmp) }
+
+	n, copyErr := io.Copy(out, in)
 	if copyErr != nil {
+		_ = out.Close()
+		cleanup()
 		return copyErr
 	}
-	return closeErr
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		cleanup()
+		return fmt.Errorf("fsync %s: %w", tmp, err)
+	}
+	if err := out.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if n != want {
+		cleanup()
+		return fmt.Errorf("short copy to %s: wrote %d of %d bytes", tmp, n, want)
+	}
+	// Re-stat through the filesystem; sshfs may lag, so poll briefly.
+	if err := waitForSize(tmp, want, 60*time.Second); err != nil {
+		cleanup()
+		return err
+	}
+	_ = os.Remove(dest)
+	if err := os.Rename(tmp, dest); err != nil {
+		cleanup()
+		return err
+	}
+	if err := waitForSize(dest, want, 60*time.Second); err != nil {
+		return err
+	}
+	// Flush the directory entry on filesystems that support it.
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
+}
+
+// waitForSize polls until path reports exactly want bytes.
+func waitForSize(path string, want int64, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var got int64 = -1
+	for {
+		st, err := os.Stat(path)
+		if err == nil {
+			got = st.Size()
+			if got == want {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return fmt.Errorf("%s not visible after %s: %w", path, timeout, err)
+			}
+			return fmt.Errorf("%s size %d != expected %d after %s", path, got, want, timeout)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
